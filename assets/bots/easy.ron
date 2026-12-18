@@ -1,0 +1,8 @@
+BotProfile(
+    version: 1,
+    id: "easy",
+    reaction_ticks: 36,
+    repath_ticks: 60,
+    shot_chance_percent: 35,
+    powerup_seek_percent: 30,
+)

@@ -1,0 +1,23 @@
+[package]
+name = "tanks_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std",
+    "bevy_log",
+    "bevy_state",
+    "multi_threaded",
+    "serialize",
+] }
+serde.workspace = true
+ron.workspace = true
+rand_chacha.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

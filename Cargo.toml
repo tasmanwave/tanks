@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/tanks_core", "crates/tanks_net", "crates/tanks_app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "2d",
+    "ui",
+    "audio",
+    "wav",
+    "default_font",
+    "multi_threaded",
+    "serialize",
+] }
+lightyear = { version = "=0.31.0", default-features = false, features = [
+    "std",
+    "client",
+    "server",
+    "udp",
+    "crossbeam",
+    "netcode",
+] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+rand = "0.10"
+rand_chacha = "0.10"
+sha2 = "0.10"
+directories = "6"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+tracing = "0.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,7 @@
+(
+  image: "pixel_font.png",
+  cell_width: 8,
+  cell_height: 8,
+  columns: 16,
+  glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -:!?./+*",
+)
