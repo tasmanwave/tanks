@@ -27,6 +27,97 @@ pub const PIXEL_FONT_GLYPHS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -:!?./
 pub const PIXEL_FONT_COLUMNS: usize = 16;
 pub const PIXEL_FONT_CELL: f32 = 8.0;
 
+/// Health bar geometry in world pixels (after `RENDER_SCALE`).
+pub const HEALTH_BAR_OUTER_WIDTH: f32 = 30.0;
+pub const HEALTH_BAR_OUTER_HEIGHT: f32 = 5.0;
+pub const HEALTH_BAR_FILL_MAX_WIDTH: f32 = 28.0;
+pub const HEALTH_BAR_FILL_HEIGHT: f32 = 3.0;
+/// World-space vertical offset of the bar root above the tank center.
+pub const HEALTH_BAR_OFFSET_Y: f32 = 30.0;
+pub const PLAYER_LABEL_OFFSET_Y: f32 = 42.0;
+pub const PLAYER_ICON_OFFSET_Y: f32 = 54.0;
+
+const HEALTH_BAR_Z: f32 = 2.5;
+const HEALTH_BAR_FILL_Z: f32 = 0.05;
+const HEALTH_BAR_TRACK_Z: f32 = 0.01;
+
+/// Color-coded health warning bands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HealthBand {
+    Healthy,
+    Wounded,
+    Damaged,
+    Critical,
+    NearDestruction,
+}
+
+/// Fraction of maximum health remaining, clamped to `0.0..=1.0`.
+pub fn health_fraction(hp: i32, max_hp: i32) -> f32 {
+    if max_hp <= 0 {
+        return 0.0;
+    }
+    (hp as f32 / max_hp as f32).clamp(0.0, 1.0)
+}
+
+/// Select the warning band for a health fraction. Exact thresholds belong to
+/// the higher (healthier) band; non-finite inputs fall back to the lowest band.
+pub fn health_band(fraction: f32) -> HealthBand {
+    if !fraction.is_finite() {
+        return HealthBand::NearDestruction;
+    }
+    if fraction >= 0.8 {
+        HealthBand::Healthy
+    } else if fraction >= 0.6 {
+        HealthBand::Wounded
+    } else if fraction >= 0.4 {
+        HealthBand::Damaged
+    } else if fraction >= 0.2 {
+        HealthBand::Critical
+    } else {
+        HealthBand::NearDestruction
+    }
+}
+
+/// Width of the left-anchored health fill for a clamped fraction.
+pub fn health_bar_fill_width(fraction: f32) -> f32 {
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    HEALTH_BAR_FILL_MAX_WIDTH * fraction
+}
+
+/// Local x translation that keeps the fill anchored to the bar's left edge.
+pub fn health_bar_fill_offset_x(fraction: f32) -> f32 {
+    (health_bar_fill_width(fraction) - HEALTH_BAR_FILL_MAX_WIDTH) * 0.5
+}
+
+fn decoration_local_offset(world_y: f32) -> Vec2 {
+    Vec2::new(0.0, world_y / RENDER_SCALE)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HealthBarVisual {
+    color: Color,
+    width: f32,
+    offset_x: f32,
+    bar_visible: bool,
+    fill_visible: bool,
+}
+
+fn health_bar_visual(tank: &Tank, palette: &Palette) -> HealthBarVisual {
+    let fraction = health_fraction(tank.hp, tank.max_hp);
+    let width = health_bar_fill_width(fraction);
+    HealthBarVisual {
+        color: palette.health_color(health_band(fraction)),
+        width,
+        offset_x: health_bar_fill_offset_x(fraction),
+        bar_visible: tank.alive,
+        fill_visible: tank.alive && width > 0.0,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Theme and team identity
 // ---------------------------------------------------------------------------
@@ -48,6 +139,13 @@ pub struct Palette {
     pub effect_pickup: Color,
     pub effect_spawn: Color,
     pub effect_base: Color,
+    pub health_healthy: Color,
+    pub health_wounded: Color,
+    pub health_damaged: Color,
+    pub health_critical: Color,
+    pub health_near_destruction: Color,
+    pub health_track: Color,
+    pub health_outline: Color,
     pub text: Color,
     pub text_shadow: Color,
 }
@@ -71,6 +169,13 @@ impl Default for Palette {
             effect_pickup: Color::srgb_u8(0, 158, 115),
             effect_spawn: Color::srgb_u8(86, 180, 233),
             effect_base: Color::srgb_u8(213, 94, 0),
+            health_healthy: Color::srgb_u8(0, 158, 115),
+            health_wounded: Color::srgb_u8(240, 228, 66),
+            health_damaged: Color::srgb_u8(230, 159, 0),
+            health_critical: Color::srgb_u8(213, 94, 0),
+            health_near_destruction: Color::srgb_u8(161, 29, 33),
+            health_track: Color::srgb_u8(21, 27, 34),
+            health_outline: Color::srgb_u8(13, 17, 23),
             text: Color::srgb_u8(255, 255, 244),
             text_shadow: Color::srgb_u8(13, 17, 23),
         }
@@ -152,6 +257,16 @@ pub struct TeamIdentity {
 }
 
 impl Palette {
+    pub fn health_color(&self, band: HealthBand) -> Color {
+        match band {
+            HealthBand::Healthy => self.health_healthy,
+            HealthBand::Wounded => self.health_wounded,
+            HealthBand::Damaged => self.health_damaged,
+            HealthBand::Critical => self.health_critical,
+            HealthBand::NearDestruction => self.health_near_destruction,
+        }
+    }
+
     pub fn team_identity(&self, owner: &Owner, mode: GameMode) -> TeamIdentity {
         let variant = player_variant_index(mode, owner);
         let player_label = player_label(owner.player_id);
@@ -463,6 +578,19 @@ struct TankDecoration {
 #[derive(Component)]
 struct TankTurretVisual;
 
+/// Links a tank to the root and fill entities of its health bar.
+#[derive(Component)]
+struct TankHealthBar {
+    root: Entity,
+    fill: Entity,
+}
+
+#[derive(Component)]
+struct TankHealthBarRoot;
+
+#[derive(Component)]
+struct TankHealthBarFill;
+
 #[derive(Component)]
 pub struct ProjectileVisual;
 
@@ -501,8 +629,10 @@ impl Plugin for GameRenderPlugin {
                 (
                     sync_tile_visuals,
                     attach_tank_visuals,
+                    attach_tank_health_bars,
                     sync_tank_visuals,
                     sync_tank_decorations,
+                    sync_tank_health_bars,
                     attach_projectile_visuals,
                     sync_projectile_visuals,
                     attach_powerup_visuals,
@@ -797,13 +927,14 @@ fn attach_tank_visuals(
             let label = identity.player_label;
             let label_width = label.chars().count() as f32 * PIXEL_FONT_CELL;
             let font_failed = asset_failed(&asset_server, &assets.pixel_font);
+            let label_offset = decoration_local_offset(PLAYER_LABEL_OFFSET_Y);
             commands.entity(entity).with_children(|parent| {
                 let mut label_root = parent.spawn((
                     TankDecoration {
-                        offset: Vec2::new(0.0, 30.0 / RENDER_SCALE),
+                        offset: label_offset,
                         z: 0.6,
                     },
-                    Transform::from_xyz(0.0, 30.0 / RENDER_SCALE, 0.6),
+                    Transform::from_xyz(label_offset.x, label_offset.y, 0.6),
                     Visibility::default(),
                 ));
                 if font_failed {
@@ -847,9 +978,10 @@ fn attach_tank_visuals(
                 if let Some(icon) = assets.team_icon(identity.icon)
                     && !asset_failed(&asset_server, icon)
                 {
+                    let icon_offset = decoration_local_offset(PLAYER_ICON_OFFSET_Y);
                     parent.spawn((
                         TankDecoration {
-                            offset: Vec2::new(0.0, 44.0 / RENDER_SCALE),
+                            offset: icon_offset,
                             z: 0.6,
                         },
                         Sprite {
@@ -857,11 +989,110 @@ fn attach_tank_visuals(
                             custom_size: Some(Vec2::splat(12.0)),
                             ..default()
                         },
-                        Transform::from_xyz(0.0, 44.0 / RENDER_SCALE, 0.6),
+                        Transform::from_xyz(icon_offset.x, icon_offset.y, 0.6),
                     ));
                 }
             });
         }
+    }
+}
+
+fn attach_tank_health_bars(
+    mut commands: Commands,
+    theme: Res<Theme>,
+    tanks: Query<(Entity, &Tank, Option<&TankHealthBar>)>,
+) {
+    for (entity, tank, existing) in &tanks {
+        if existing.is_some() {
+            continue;
+        }
+        let visual = health_bar_visual(tank, &theme.palette);
+        let offset = decoration_local_offset(HEALTH_BAR_OFFSET_Y);
+        let mut root_id = Entity::PLACEHOLDER;
+        let mut fill_id = Entity::PLACEHOLDER;
+        commands.entity(entity).with_children(|parent| {
+            let mut root = parent.spawn((
+                TankHealthBarRoot,
+                TankDecoration {
+                    offset,
+                    z: HEALTH_BAR_Z,
+                },
+                Transform::from_xyz(offset.x, offset.y, HEALTH_BAR_Z),
+                if visual.bar_visible {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+            ));
+            root_id = root.id();
+            root.with_children(|bar| {
+                bar.spawn((
+                    Sprite::from_color(
+                        theme.palette.health_outline,
+                        Vec2::new(HEALTH_BAR_OUTER_WIDTH, HEALTH_BAR_OUTER_HEIGHT),
+                    ),
+                    Transform::from_xyz(0.0, 0.0, 0.0),
+                ));
+                bar.spawn((
+                    Sprite::from_color(
+                        theme.palette.health_track,
+                        Vec2::new(HEALTH_BAR_FILL_MAX_WIDTH, HEALTH_BAR_FILL_HEIGHT),
+                    ),
+                    Transform::from_xyz(0.0, 0.0, HEALTH_BAR_TRACK_Z),
+                ));
+                let fill = bar.spawn((
+                    TankHealthBarFill,
+                    Sprite::from_color(
+                        visual.color,
+                        Vec2::new(visual.width, HEALTH_BAR_FILL_HEIGHT),
+                    ),
+                    Transform::from_xyz(visual.offset_x, 0.0, HEALTH_BAR_FILL_Z),
+                    if visual.fill_visible {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ));
+                fill_id = fill.id();
+            });
+        });
+        commands.entity(entity).insert(TankHealthBar {
+            root: root_id,
+            fill: fill_id,
+        });
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn sync_tank_health_bars(
+    theme: Res<Theme>,
+    tanks: Query<(&Tank, &TankHealthBar)>,
+    mut roots: Query<&mut Visibility, (With<TankHealthBarRoot>, Without<TankHealthBarFill>)>,
+    mut fills: Query<
+        (&mut Sprite, &mut Transform, &mut Visibility),
+        (With<TankHealthBarFill>, Without<TankHealthBarRoot>),
+    >,
+) {
+    for (tank, bar) in &tanks {
+        let visual = health_bar_visual(tank, &theme.palette);
+        if let Ok(mut root_visibility) = roots.get_mut(bar.root) {
+            *root_visibility = if visual.bar_visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+        let Ok((mut sprite, mut transform, mut visibility)) = fills.get_mut(bar.fill) else {
+            continue;
+        };
+        sprite.custom_size = Some(Vec2::new(visual.width, HEALTH_BAR_FILL_HEIGHT));
+        sprite.color = visual.color;
+        transform.translation = Vec3::new(visual.offset_x, 0.0, HEALTH_BAR_FILL_Z);
+        *visibility = if visual.fill_visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
@@ -930,7 +1161,10 @@ fn sync_tank_decorations(
         let Ok(parent_transform) = tanks.get(parent.0) else {
             continue;
         };
-        transform.translation = decoration.offset.extend(decoration.z);
+        // Child translations are applied in the parent's rotated space, so
+        // undo the parent rotation to keep the offset fixed in world space.
+        let offset = parent_transform.rotation.inverse() * decoration.offset.extend(0.0);
+        transform.translation = Vec3::new(offset.x, offset.y, decoration.z);
         transform.rotation = parent_transform.rotation.inverse();
         transform.scale = Vec3::ONE;
     }
@@ -1218,6 +1452,15 @@ mod tests {
         }
     }
 
+    fn color_srgb_u8(color: Color) -> (u8, u8, u8) {
+        let rgba = color.to_srgba();
+        (
+            (rgba.red * 255.0).round() as u8,
+            (rgba.green * 255.0).round() as u8,
+            (rgba.blue * 255.0).round() as u8,
+        )
+    }
+
     fn visual_count(world: &mut World, floor: bool) -> usize {
         if floor {
             let mut query = world.query_filtered::<Entity, With<FloorVisual>>();
@@ -1393,6 +1636,127 @@ mod tests {
     }
 
     #[test]
+    fn health_fraction_clamps_and_handles_invalid_max_hp() {
+        assert_eq!(health_fraction(4, 4), 1.0);
+        assert_eq!(health_fraction(2, 4), 0.5);
+        assert_eq!(health_fraction(0, 4), 0.0);
+        assert_eq!(health_fraction(-1, 4), 0.0);
+        assert_eq!(health_fraction(5, 4), 1.0);
+        assert_eq!(health_fraction(3, 0), 0.0);
+        assert_eq!(health_fraction(3, -4), 0.0);
+        assert_eq!(health_fraction(-3, -4), 0.0);
+    }
+
+    #[test]
+    fn health_band_uses_higher_band_at_exact_thresholds() {
+        assert_eq!(health_band(1.0), HealthBand::Healthy);
+        assert_eq!(health_band(0.8), HealthBand::Healthy);
+        assert_eq!(health_band(0.799), HealthBand::Wounded);
+        assert_eq!(health_band(0.6), HealthBand::Wounded);
+        assert_eq!(health_band(0.599), HealthBand::Damaged);
+        assert_eq!(health_band(0.4), HealthBand::Damaged);
+        assert_eq!(health_band(0.399), HealthBand::Critical);
+        assert_eq!(health_band(0.2), HealthBand::Critical);
+        assert_eq!(health_band(0.199), HealthBand::NearDestruction);
+        assert_eq!(health_band(0.0), HealthBand::NearDestruction);
+        assert_eq!(health_band(-1.0), HealthBand::NearDestruction);
+        assert_eq!(health_band(f32::NAN), HealthBand::NearDestruction);
+        assert_eq!(health_band(f32::INFINITY), HealthBand::NearDestruction);
+        assert_eq!(health_band(f32::NEG_INFINITY), HealthBand::NearDestruction);
+    }
+
+    #[test]
+    fn armor_health_progression_selects_expected_bands() {
+        for (hp, expected) in [
+            (4, HealthBand::Healthy),
+            (3, HealthBand::Wounded),
+            (2, HealthBand::Damaged),
+            (1, HealthBand::Critical),
+        ] {
+            assert_eq!(health_band(health_fraction(hp, 4)), expected);
+        }
+    }
+
+    #[test]
+    fn health_palette_matches_spec_and_bands_are_distinct() {
+        let palette = Palette::default();
+        for (band, expected) in [
+            (HealthBand::Healthy, (0, 158, 115)),
+            (HealthBand::Wounded, (240, 228, 66)),
+            (HealthBand::Damaged, (230, 159, 0)),
+            (HealthBand::Critical, (213, 94, 0)),
+            (HealthBand::NearDestruction, (161, 29, 33)),
+        ] {
+            assert_eq!(color_srgb_u8(palette.health_color(band)), expected);
+        }
+        assert_eq!(color_srgb_u8(palette.health_track), (21, 27, 34));
+        assert_eq!(color_srgb_u8(palette.health_outline), (13, 17, 23));
+
+        let unique: HashSet<(u8, u8, u8)> = [
+            HealthBand::Healthy,
+            HealthBand::Wounded,
+            HealthBand::Damaged,
+            HealthBand::Critical,
+            HealthBand::NearDestruction,
+        ]
+        .into_iter()
+        .map(|band| color_srgb_u8(palette.health_color(band)))
+        .collect();
+        assert_eq!(unique.len(), 5);
+    }
+
+    #[test]
+    fn player_guide_documents_health_bands_matching_palette() {
+        let guide = include_str!("../../../docs/player-guide.md");
+        let palette = Palette::default();
+        for band in [
+            HealthBand::Healthy,
+            HealthBand::Wounded,
+            HealthBand::Damaged,
+            HealthBand::Critical,
+            HealthBand::NearDestruction,
+        ] {
+            let (red, green, blue) = color_srgb_u8(palette.health_color(band));
+            let hex = format!("#{red:02X}{green:02X}{blue:02X}");
+            assert!(
+                guide.contains(&hex),
+                "player guide must document health color {hex}"
+            );
+        }
+        for threshold in ["80–100%", "60–<80%", "40–<60%", "20–<40%", "Below 20%"] {
+            assert!(
+                guide.contains(threshold),
+                "player guide must document health threshold {threshold}"
+            );
+        }
+    }
+
+    #[test]
+    fn health_bar_fill_geometry_is_left_anchored_and_bounded() {
+        let max = HEALTH_BAR_FILL_MAX_WIDTH;
+        assert_eq!(health_bar_fill_width(0.0), 0.0);
+        assert_eq!(health_bar_fill_width(0.5), max * 0.5);
+        assert_eq!(health_bar_fill_width(1.0), max);
+        assert_eq!(health_bar_fill_width(2.0), max);
+        assert_eq!(health_bar_fill_width(-1.0), 0.0);
+        assert_eq!(health_bar_fill_width(f32::NAN), 0.0);
+
+        assert_eq!(health_bar_fill_offset_x(0.0), -max * 0.5);
+        assert_eq!(health_bar_fill_offset_x(0.5), -max * 0.25);
+        assert_eq!(health_bar_fill_offset_x(1.0), 0.0);
+
+        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let width = health_bar_fill_width(fraction);
+            let offset = health_bar_fill_offset_x(fraction);
+            let left = offset - width * 0.5;
+            let right = offset + width * 0.5;
+            assert!(width >= 0.0 && width <= max);
+            assert!((left + max * 0.5).abs() < 1e-5);
+            assert!(right <= max * 0.5 + 1e-5);
+        }
+    }
+
+    #[test]
     fn animation_frames_progress_and_stay_in_bounds() {
         assert_eq!(animation_frame(0.0, 0.6, 3), 0);
         assert_eq!(animation_frame(0.1, 0.6, 3), 0);
@@ -1469,6 +1833,292 @@ mod tests {
             .get::<Transform>(decoration)
             .expect("decoration transform");
         assert_eq!(transform.translation, Vec3::new(0.0, 8.0, 0.5));
+    }
+
+    #[test]
+    fn decorations_stay_upright_and_above_tanks_while_tanks_rotate() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        for angle in [
+            0.0,
+            std::f32::consts::FRAC_PI_2,
+            std::f32::consts::PI,
+            -std::f32::consts::FRAC_PI_2,
+        ] {
+            let mut world = World::new();
+            let rotation = Quat::from_rotation_z(angle);
+            let tank = world
+                .spawn((Transform::from_rotation(rotation), TankVisual { frame: 0 }))
+                .id();
+            let decoration = world
+                .spawn((
+                    ChildOf(tank),
+                    TankDecoration {
+                        offset: Vec2::new(0.0, 8.0),
+                        z: 0.5,
+                    },
+                    Transform::default(),
+                ))
+                .id();
+            world
+                .run_system_once(sync_tank_decorations)
+                .expect("decoration system with rotated tank");
+
+            let transform = world
+                .get::<Transform>(decoration)
+                .expect("decoration transform");
+            let world_offset = rotation * transform.translation;
+            assert!((world_offset.x).abs() < 1e-4, "angle {angle}");
+            assert!((world_offset.y - 8.0).abs() < 1e-4, "angle {angle}");
+            assert!((world_offset.z - 0.5).abs() < 1e-4, "angle {angle}");
+            let world_rotation = rotation * transform.rotation;
+            assert!(
+                (world_rotation * Vec3::Y - Vec3::Y).length() < 1e-4,
+                "angle {angle}: decoration must stay upright"
+            );
+        }
+    }
+
+    #[test]
+    fn health_bars_attach_once_to_every_tank_and_sit_below_player_decorations() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let palette = Palette::default();
+        world.insert_resource(Theme::default());
+        let player = world.spawn(Tank::new(TankKind::Player)).id();
+        let enemy = world.spawn(Tank::new(TankKind::Armor)).id();
+
+        world
+            .run_system_once(attach_tank_health_bars)
+            .expect("attach health bars");
+        world.flush();
+        world
+            .run_system_once(attach_tank_health_bars)
+            .expect("repeated attach health bars");
+        world.flush();
+
+        let root_count = {
+            let mut query = world.query_filtered::<Entity, With<TankHealthBarRoot>>();
+            query.iter(&world).count()
+        };
+        assert_eq!(root_count, 2, "one bar root per tank, no duplicates");
+        for tank_entity in [player, enemy] {
+            let bar = world
+                .get::<TankHealthBar>(tank_entity)
+                .expect("every tank receives a bar");
+            let decoration = world
+                .get::<TankDecoration>(bar.root)
+                .expect("bar root has decoration");
+            assert_eq!(
+                decoration.offset,
+                decoration_local_offset(HEALTH_BAR_OFFSET_Y)
+            );
+            assert_eq!(decoration.z, HEALTH_BAR_Z);
+            assert_eq!(decoration.offset.y * RENDER_SCALE, HEALTH_BAR_OFFSET_Y);
+            assert_eq!(
+                world.get::<Visibility>(bar.root).copied(),
+                Some(Visibility::Inherited)
+            );
+            assert_eq!(
+                world.get::<Visibility>(bar.fill).copied(),
+                Some(Visibility::Inherited)
+            );
+
+            let fill_sprite = world.get::<Sprite>(bar.fill).expect("fill sprite");
+            assert_eq!(
+                fill_sprite.custom_size,
+                Some(Vec2::new(HEALTH_BAR_FILL_MAX_WIDTH, HEALTH_BAR_FILL_HEIGHT))
+            );
+            assert_eq!(fill_sprite.color, palette.health_healthy);
+            let fill_transform = world.get::<Transform>(bar.fill).expect("fill transform");
+            assert_eq!(fill_transform.translation.x, 0.0);
+            assert_eq!(fill_transform.translation.z, HEALTH_BAR_FILL_Z);
+
+            let children: Vec<Entity> = world
+                .get::<Children>(bar.root)
+                .expect("bar root children")
+                .iter()
+                .collect();
+            assert_eq!(children.len(), 3);
+            let mut has_outline = false;
+            let mut has_track = false;
+            for child in children {
+                if world.get::<TankHealthBarFill>(child).is_some() {
+                    continue;
+                }
+                let sprite = world.get::<Sprite>(child).expect("backing sprite");
+                if sprite.color == palette.health_outline
+                    && sprite.custom_size
+                        == Some(Vec2::new(HEALTH_BAR_OUTER_WIDTH, HEALTH_BAR_OUTER_HEIGHT))
+                {
+                    has_outline = true;
+                }
+                if sprite.color == palette.health_track
+                    && sprite.custom_size
+                        == Some(Vec2::new(HEALTH_BAR_FILL_MAX_WIDTH, HEALTH_BAR_FILL_HEIGHT))
+                {
+                    has_track = true;
+                }
+            }
+            assert!(has_outline, "bar must have a dark outline");
+            assert!(has_track, "bar must have a dark backing track");
+        }
+
+        let bar_world_y = decoration_local_offset(HEALTH_BAR_OFFSET_Y).y * RENDER_SCALE;
+        let label_world_y = decoration_local_offset(PLAYER_LABEL_OFFSET_Y).y * RENDER_SCALE;
+        let icon_world_y = decoration_local_offset(PLAYER_ICON_OFFSET_Y).y * RENDER_SCALE;
+        assert!(
+            label_world_y > bar_world_y + HEALTH_BAR_OUTER_HEIGHT * 0.5,
+            "player label must sit above the health bar"
+        );
+        assert!(
+            icon_world_y > label_world_y,
+            "team icon must sit above the player label"
+        );
+        assert_eq!(label_world_y, PLAYER_LABEL_OFFSET_Y);
+        assert_eq!(icon_world_y, PLAYER_ICON_OFFSET_Y);
+    }
+
+    #[test]
+    fn health_bar_sync_tracks_damage_same_band_healing_and_lifecycle() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let palette = Palette::default();
+        world.insert_resource(Theme::default());
+        let tank_entity = world.spawn(Tank::new(TankKind::Armor)).id();
+        let root = world
+            .spawn((
+                TankHealthBarRoot,
+                ChildOf(tank_entity),
+                Transform::default(),
+                Visibility::Inherited,
+            ))
+            .id();
+        let fill = world
+            .spawn((
+                TankHealthBarFill,
+                ChildOf(root),
+                Sprite::from_color(
+                    Color::WHITE,
+                    Vec2::new(HEALTH_BAR_FILL_MAX_WIDTH, HEALTH_BAR_FILL_HEIGHT),
+                ),
+                Transform::default(),
+                Visibility::Inherited,
+            ))
+            .id();
+        world
+            .entity_mut(tank_entity)
+            .insert(TankHealthBar { root, fill });
+
+        let close = |actual: f32, expected: f32| (actual - expected).abs() < 1e-4;
+        let assert_fill = |world: &World, width: f32, offset_x: f32, color: Color, band: &str| {
+            let sprite = world.get::<Sprite>(fill).expect("fill sprite");
+            let transform = world.get::<Transform>(fill).expect("fill transform");
+            assert!(
+                close(sprite.custom_size.expect("fill size").x, width),
+                "{band}: width {:?} != {width}",
+                sprite.custom_size
+            );
+            assert!(
+                close(transform.translation.x, offset_x),
+                "{band}: offset {} != {offset_x}",
+                transform.translation.x
+            );
+            assert_eq!(sprite.color, color, "{band}: unexpected color");
+        };
+
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("initial health sync");
+        assert_fill(&world, 28.0, 0.0, palette.health_healthy, "full health");
+
+        world.get_mut::<Tank>(tank_entity).unwrap().hp = 3;
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("damage sync");
+        assert_fill(&world, 21.0, -3.5, palette.health_wounded, "3/4 health");
+
+        {
+            let mut tank = world.get_mut::<Tank>(tank_entity).unwrap();
+            tank.max_hp = 10;
+            tank.hp = 9;
+        }
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("same-band 9/10 sync");
+        assert_fill(&world, 25.2, -1.4, palette.health_healthy, "9/10 health");
+        world.get_mut::<Tank>(tank_entity).unwrap().hp = 8;
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("same-band 8/10 sync");
+        assert_fill(&world, 22.4, -2.8, palette.health_healthy, "8/10 health");
+
+        {
+            let mut tank = world.get_mut::<Tank>(tank_entity).unwrap();
+            tank.max_hp = 4;
+            tank.hp = 1;
+        }
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("critical health sync");
+        assert_fill(&world, 7.0, -10.5, palette.health_critical, "1/4 health");
+
+        world.get_mut::<Tank>(tank_entity).unwrap().hp = 3;
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("healing sync");
+        assert_fill(
+            &world,
+            21.0,
+            -3.5,
+            palette.health_wounded,
+            "healed 3/4 health",
+        );
+
+        world.get_mut::<Tank>(tank_entity).unwrap().alive = false;
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("death visibility sync");
+        assert_eq!(
+            world.get::<Visibility>(root).copied(),
+            Some(Visibility::Hidden),
+            "dead tank bar root hidden"
+        );
+        assert_eq!(
+            world.get::<Visibility>(fill).copied(),
+            Some(Visibility::Hidden),
+            "dead tank fill hidden"
+        );
+
+        {
+            let mut tank = world.get_mut::<Tank>(tank_entity).unwrap();
+            tank.alive = true;
+            tank.hp = tank.max_hp;
+        }
+        world
+            .run_system_once(sync_tank_health_bars)
+            .expect("respawn sync");
+        assert_eq!(
+            world.get::<Visibility>(root).copied(),
+            Some(Visibility::Inherited)
+        );
+        assert_eq!(
+            world.get::<Visibility>(fill).copied(),
+            Some(Visibility::Inherited)
+        );
+        assert_fill(&world, 28.0, 0.0, palette.health_healthy, "respawn health");
+
+        world.entity_mut(tank_entity).despawn();
+        assert!(
+            world.get_entity(root).is_err(),
+            "bar root despawns with tank"
+        );
+        assert!(
+            world.get_entity(fill).is_err(),
+            "bar fill despawns with tank"
+        );
     }
 
     #[test]

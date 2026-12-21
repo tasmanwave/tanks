@@ -2679,6 +2679,38 @@ mod tests {
             "client did not converge: {client_pos:?} vs {host_moved:?}"
         );
 
+        // Health changes made by the authority are replicated as part of Tank
+        // and feed the same health-bar mapping used by the renderer.
+        {
+            let mut query = harness.host.world_mut().query::<(&mut Tank, &Owner)>();
+            let mut updated = false;
+            for (mut tank, owner) in query.iter_mut(harness.host.world_mut()) {
+                if owner.player_id == 2 {
+                    tank.hp = 2;
+                    tank.max_hp = 4;
+                    updated = true;
+                }
+            }
+            assert!(updated, "host must have the remote player's tank");
+        }
+        let mut health_synced = false;
+        for _ in 0..120 {
+            harness.run(1);
+            let mut query = harness.client.world_mut().query::<(&Tank, &Owner)>();
+            let health = query
+                .iter(harness.client.world())
+                .find(|(_, owner)| owner.player_id == 2)
+                .map(|(tank, _)| (tank.hp, tank.max_hp));
+            if health == Some((2, 4)) {
+                health_synced = true;
+                break;
+            }
+        }
+        assert!(
+            health_synced,
+            "client did not receive replicated tank hp/max_hp"
+        );
+
         // Kick the client and verify the roster/tank cleanup path.
         harness
             .host

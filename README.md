@@ -118,7 +118,7 @@ The binary can play offline, host a game, or join a game; the host is always a p
 - **Connection timed out** — confirm the host is in the lobby, the address/port match, and the host firewall allows inbound UDP on that port. Internet play requires forwarding the UDP port to the host machine.
 - **"Map content differs from the host"** — both sides must run the same build and the same `assets/` directory.
 - **No sound** — check the in-game master/effects volumes and the OS output device. Missing audio files are skipped without crashing.
-- **Linux build fails on ALSA/udev** — install the development packages listed under Requirements (`libasound2-dev`, `libudev-dev`, `pkg-config`).
+- **Linux build fails on ALSA/udev** — errors like `failed to run custom build command for alsa-sys` or `libudev-sys` mean the development packages are missing. Install them as listed under Requirements: `sudo apt install build-essential pkg-config libasound2-dev libudev-dev`. The runtime `libasound2` package is not enough, and `alsa-tools` is not required.
 - **Low FPS / software rendering** — check the startup log's `AdapterInfo`. If it reports `llvmpipe` or `DeviceType::Cpu`, install the Vulkan driver for your GPU and optionally select it with `WGPU_ADAPTER_NAME="<adapter name>"`. `--fps-log` prints five-second frame-time percentiles.
 - **Settings look wrong after an interrupted run** — delete or inspect `settings.ron` in the config directory; corrupt files are moved to `settings.ron.bak` and defaults are restored with an on-screen warning.
 
